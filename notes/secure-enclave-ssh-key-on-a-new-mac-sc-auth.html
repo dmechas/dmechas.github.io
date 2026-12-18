@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Secure Enclave SSH key on a new Mac (sc_auth) · dmechas</title>
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <main class="wrap">
+    <a class="back" href="./">← All notes</a>
+    <article class="article">
+      <h1>Secure Enclave SSH key on a new Mac (sc_auth)</h1>
+      <time datetime="2026-12-18">Dec 18, 2026</time>
+<p>How to set up an SSH key that lives in the Mac's Secure Enclave, is unlocked by Touch ID, and survives reboots without needing <code>ssh-add</code>.</p>
+<p><strong>Requires:</strong> macOS Tahoe (26) or later and a Mac with a Secure Enclave and Touch ID.</p>
+<p><em>Non-exportable keys (<code>p-256-ne</code>) cannot be moved between machines. Every new Mac gets a <strong>new</strong> key, and you register its public key everywhere again. That is the point of the key type.</em></p>
+
+<h2>1. Create the key in the Secure Enclave</h2>
+<pre><code>sc_auth create-ctk-identity -l ssh -k p-256-ne -t bio</code></pre>
+<ul>
+  <li><code>-l ssh</code>: label for the key</li>
+  <li><code>-k p-256-ne</code>: P-256, <strong>non-exportable</strong>, generated inside the Secure Enclave</li>
+  <li><code>-t bio</code>: Touch ID is required on every use (<code>-t none</code> = no prompt, still non-extractable)</li>
+</ul>
+<p>Confirm it exists:</p>
+<pre><code>sc_auth list-ctk-identities          # shows the key and its hash
+sc_auth list-ctk-identities -t ssh   # shows the SSH fingerprint</code></pre>
+
+<h2>2. Write the key handle to <code>~/.ssh</code></h2>
+<p>This writes a <em>stub</em> file that only points at the Secure Enclave key. The private key never leaves the chip.</p>
+<pre><code>mkdir -p ~/.ssh &amp;&amp; chmod 700 ~/.ssh
+cd ~/.ssh
+SSH_SK_PROVIDER=/usr/lib/ssh-keychain.dylib ssh-keygen -K -N ""</code></pre>
+<ul>
+  <li>When it asks <strong>"Enter PIN for authenticator:"</strong>, just press <strong>Enter</strong>. There is no PIN; it's a generic FIDO prompt.</li>
+  <li>Check the filename it wrote (<code>ls ~/.ssh</code>), something like <code>id_ecdsa_sk_rk_ssh</code> plus <code>.pub</code>.</li>
+</ul>
+<p>Optional: give it a stable name and a comment that says which machine it belongs to:</p>
+<pre><code>mv ~/.ssh/id_ecdsa_sk_rk_ssh     ~/.ssh/id_se
+mv ~/.ssh/id_ecdsa_sk_rk_ssh.pub ~/.ssh/id_se.pub
+ssh-keygen -c -f ~/.ssh/id_se -C "$USER@$(scutil --get LocalHostName) (secure enclave)"</code></pre>
+<p>(If <code>ssh-keygen -c</code> complains about the sk key, just edit the comment at the end of <code>id_se.pub</code> by hand.)</p>
+
+<h2>3. Environment variable</h2>
+<p>Add this to <code>~/.zprofile</code> so <code>ssh</code>, <code>ssh-add</code> and <code>ssh-keygen</code> all find Apple's provider:</p>
+<pre><code>export SSH_SK_PROVIDER=/usr/lib/ssh-keychain.dylib</code></pre>
+
+<h2>4. <code>~/.ssh/config</code></h2>
+<pre><code>Host *
+  SecurityKeyProvider /usr/lib/ssh-keychain.dylib
+  IdentityFile ~/.ssh/id_se
+  # Reuse one authenticated connection per host for 10 min (fewer Touch ID prompts)
+  ControlMaster auto
+  ControlPath ~/.ssh/cm-%r@%h:%p
+  ControlPersist 10m</code></pre>
+<p><code>ssh host</code> now asks for Touch ID directly, including right after a reboot, with no <code>ssh-add</code> needed.</p>
+
+<h2>5. Register the new public key</h2>
+<pre><code>cat ~/.ssh/id_se.pub    # starts with sk-ecdsa-sha2-nistp256@openssh.com</code></pre>
+<ul>
+  <li><strong>GitHub / GitLab:</strong> add it under SSH keys. Both accept <code>sk-ecdsa</code> keys.</li>
+  <li><strong>Linux servers / homelab:</strong> <code>ssh-copy-id -i ~/.ssh/id_se.pub user@host</code> (needs password auth or another working key), or append it to <code>~/.ssh/authorized_keys</code> by hand.</li>
+  <li><strong>Remove the old machine's key</strong> from those places once the new one works.</li>
+</ul>
+<p>Test:</p>
+<pre><code>ssh -T git@github.com
+ssh user@some-server</code></pre>
+    </article>
+  </main>
+</body>
+</html>
