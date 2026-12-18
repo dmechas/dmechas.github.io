@@ -45,6 +45,6 @@ entry="      <li>
         </a>
       </li>"
 tmp="$(mktemp)"
-awk -v entry="$entry" '{print} /<ul class="notes">/ && !done {print entry; done=1}' "$root/notes/index.html" > "$tmp"
+ENTRY="$entry" awk '{print} /<ul class="notes">/ && !done {print ENVIRON["ENTRY"]; done=1}' "$root/notes/index.html" > "$tmp"
 mv "$tmp" "$root/notes/index.html"
 echo "notes/$slug.html"
